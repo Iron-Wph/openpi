@@ -8,6 +8,8 @@ from typing import Protocol
 
 from etils import epath
 import jax
+from jax.experimental import multihost_utils
+import numpy as np
 import orbax.checkpoint as ocp
 import orbax.checkpoint.future as future
 
@@ -17,32 +19,49 @@ import openpi.training.data_loader as _data_loader
 import openpi.training.utils as training_utils
 
 
+def _checkpoint_handler(distributed: bool) -> ocp.PyTreeCheckpointHandler:
+    if not distributed:
+        return ocp.PyTreeCheckpointHandler()
+    handlers = ocp.type_handlers
+    types = (int, float, bytes, np.number, np.ndarray, str, type(ocp.PLACEHOLDER))
+    registry = handlers.create_type_handler_registry(
+        *((dtype, handlers.get_type_handler(dtype)) for dtype in types),
+        # Save whole shards to avoid device-local XLA slicing during replica-parallel transfers.
+        (jax.Array, handlers.ArrayHandler(use_replica_parallel=False)),
+    )
+    return ocp.PyTreeCheckpointHandler(type_handler_registry=registry)
+
+
 def initialize_checkpoint_dir(
     checkpoint_dir: epath.Path | str, *, keep_period: int | None, overwrite: bool, resume: bool
 ) -> tuple[ocp.CheckpointManager, bool]:
     checkpoint_dir = epath.Path(checkpoint_dir).resolve()
-    resuming = False
-    if checkpoint_dir.exists():
-        if overwrite:
-            checkpoint_dir.rmtree()
-            checkpoint_dir.mkdir(parents=True, exist_ok=True)
-            logging.info(f"Wiped checkpoint directory {checkpoint_dir}")
-        elif resume:
-            resuming = True
-        else:
-            raise FileExistsError(
-                f"Checkpoint directory {checkpoint_dir} already exists. Use --overwrite or --resume "
-                "to indicate how to handle it."
-            )
+    distributed = jax.process_count() > 1
+    primary = jax.process_index() == 0
+    exists = checkpoint_dir.exists() if primary else False
+    if distributed:
+        exists = bool(multihost_utils.broadcast_one_to_all(exists))
+    resuming = exists and resume and not overwrite
+    if exists and not (overwrite or resume):
+        raise FileExistsError(
+            f"Checkpoint directory {checkpoint_dir} already exists. Use --overwrite or --resume "
+            "to indicate how to handle it."
+        )
 
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    if primary:
+        if exists and overwrite:
+            checkpoint_dir.rmtree()
+            logging.info(f"Wiped checkpoint directory {checkpoint_dir}")
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    if distributed:
+        multihost_utils.sync_global_devices("openpi_checkpoint_directory_ready")
 
     mngr = ocp.CheckpointManager(
         checkpoint_dir,
         item_handlers={
             "assets": CallbackHandler(),
-            "train_state": ocp.PyTreeCheckpointHandler(),
-            "params": ocp.PyTreeCheckpointHandler(),
+            "train_state": _checkpoint_handler(distributed),
+            "params": _checkpoint_handler(distributed),
         },
         options=ocp.CheckpointManagerOptions(
             max_to_keep=1,
@@ -91,19 +110,30 @@ def restore_state(
     state: training_utils.TrainState,
     data_loader: _data_loader.DataLoader,
     step: int | None = None,
+    *,
+    state_sharding: training_utils.TrainState | None = None,
 ) -> training_utils.TrainState:
     del data_loader
 
     with at.disable_typechecking():
         # Split params that can be used for inference into a separate item.
         train_state, params = _split_params(state)
-        restored = checkpoint_manager.restore(
-            step,
-            items={
-                "train_state": train_state,
-                "params": {"params": params},
-            },
-        )
+        if state_sharding is None:
+            restored = checkpoint_manager.restore(step, items={"train_state": train_state, "params": {"params": params}})
+        else:
+            train_sharding, params_sharding = _split_params(state_sharding)
+            restored = checkpoint_manager.restore(
+                step,
+                args=ocp.args.Composite(
+                    train_state=ocp.args.PyTreeRestore(
+                        train_state, ocp.checkpoint_utils.construct_restore_args(train_state, train_sharding)
+                    ),
+                    params=ocp.args.PyTreeRestore(
+                        {"params": params},
+                        ocp.checkpoint_utils.construct_restore_args({"params": params}, {"params": params_sharding}),
+                    ),
+                ),
+            )
     return _merge_params(restored["train_state"], restored["params"])
 
 

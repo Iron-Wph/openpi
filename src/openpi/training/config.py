@@ -355,6 +355,55 @@ class LeRobotLiberoDataConfig(DataConfigFactory):
         )
 
 
+def _rbench_output_actions(data: _transforms.DataDict) -> _transforms.DataDict:
+    return {"actions": data["actions"][..., :8]}
+
+
+@dataclasses.dataclass(frozen=True)
+class RBenchDataConfig(DataConfig):
+    """Resolved local LeRobot sources for RBench."""
+
+    dataset_root: str | None = None
+    task_ids: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class LeRobotRBenchDataConfig(DataConfigFactory):
+    """Single-arm RBench data with two cameras and seven joint targets plus gripper width."""
+
+    base_config: tyro.conf.Suppress[RBenchDataConfig] = dataclasses.field(default_factory=RBenchDataConfig)
+    dataset_root: str | None = None
+    task_ids: tuple[str, ...] = ()
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        delta_mask = _transforms.make_bool_mask(7, -1)
+        repack = _transforms.RepackTransform(
+            {
+                "observation/image": "image",
+                "observation/wrist_image": "wrist_image",
+                "observation/state": "state",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
+        )
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            prompt_from_task=True,
+            dataset_root=self.dataset_root,
+            task_ids=self.task_ids,
+            repack_transforms=_transforms.Group(inputs=[repack]),
+            data_transforms=_transforms.Group(
+                inputs=[
+                    libero_policy.LiberoInputs(model_type=model_config.model_type),
+                    _transforms.DeltaActions(delta_mask),
+                ],
+                outputs=[_transforms.AbsoluteActions(delta_mask), _rbench_output_actions],
+            ),
+            model_transforms=ModelTransformFactory()(model_config),
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class RLDSDroidDataConfig(DataConfigFactory):
     """
@@ -556,6 +605,8 @@ class TrainConfig:
             raise ValueError("Cannot resume and overwrite at the same time.")
 
 
+_RBENCH_DATASETS = "/project_c20250301/260401022/datasets"
+
 # Use `get_config` if you need to get a config by name in your code.
 _CONFIGS = [
     #
@@ -739,6 +790,58 @@ _CONFIGS = [
         ).get_freeze_filter(),
         # Turn off EMA for LoRA finetuning.
         ema_decay=None,
+    ),
+    TrainConfig(
+        name="pi05_rbench",
+        exp_name="rbench-pi05-mixed-v1",
+        model=pi0_config.Pi0Config(pi05=True, action_horizon=10, discrete_state_input=True),
+        data=LeRobotRBenchDataConfig(
+            # This identifier also names the shared norm_stats directory.
+            repo_id="rbench-pi05-mixed-v1",
+            dataset_root=f"{_RBENCH_DATASETS}/lerobot/rbench-pi05-v21",
+            # Train on all frames in the selected repos with the stock shuffled sampler.
+            task_ids=(
+                "BALL-REFLECT-01",
+                "BASKET-RECOVER-01",
+                "BOOK-EXTRACT-01",
+                "C-TR-01",
+                "C-TR-02",
+                "CARTON-SHIP-01",
+                "COLD-RETRIEVE-01",
+                "CUP-SEARCH-01",
+                "D-LEAK-02",
+                "D-ROLL-02",
+                "F-DEV-01",
+                "L-CARBONATE-01",
+                "L-DISTILL-01",
+                "L-EXTRACT-01",
+                "L-TITRATE-01",
+                "LID-PROP-01",
+                "PANCAKE-FLIP-01",
+                "R-ELECTRORECOVERY-01",
+                "R-FOAM-01",
+                "R-IRON-OXYGEN-01",
+                "R-PICKLE-01",
+                "TRACK-CLEAR-01",
+                "W-U01",
+                "W-U02",
+                "W-U03",
+                "W-U07",
+                "W-U08",
+                "W-U12",
+                "W-U14",
+                "W-U15",
+                "W-U17",
+                "WIND-SHIELD-01",
+                "WORD-ASSEMBLY-01",
+            ),
+        ),
+        assets_base_dir=f"{_RBENCH_DATASETS}/openpi-assets",
+        checkpoint_base_dir=f"{_RBENCH_DATASETS}/openpi-checkpoints",
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        batch_size=32,
+        num_workers=2,
+        num_train_steps=30_000,
     ),
     TrainConfig(
         name="pi05_libero",
@@ -972,6 +1075,55 @@ _CONFIGS = [
 
 if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
     raise ValueError("Config names must be unique.")
+
+# RBench refresh uses the same model and optimizer as the existing OpenPI recipe.
+_rbench_refresh_base = next(config for config in _CONFIGS if config.name == "pi05_rbench")
+_CONFIGS.append(
+    dataclasses.replace(
+        _rbench_refresh_base,
+        name='pi05_rbench_refresh_20261130',
+        exp_name="rbench-pi05-mixed-v2",
+        data=dataclasses.replace(
+            _rbench_refresh_base.data,
+            repo_id="rbench-pi05-mixed-v2",
+            assets=AssetsConfig(
+                assets_dir=f"{_RBENCH_DATASETS}/openpi-assets/pi05_rbench",
+                asset_id="rbench-pi05-mixed-v2",
+            ),
+            dataset_root='/project_c20250301/260401022/datasets/lerobot/rbench-pi05-v21-refresh-20261130-run/openpi-task-roots',
+            task_ids=('BALL-REFLECT-01', 'BASKET-RECOVER-01', 'BOOK-EXTRACT-01', 'C-TR-01', 'C-TR-02', 'CARTON-SHIP-01', 'COLD-RETRIEVE-01', 'CUP-SEARCH-01', 'D-LEAK-02', 'F-DEV-01', 'L-CARBONATE-01', 'L-DISTILL-01', 'L-EXTRACT-01', 'L-TITRATE-01', 'LID-PROP-01', 'PANCAKE-FLIP-01', 'R-ELECTRORECOVERY-01', 'R-FOAM-01', 'R-IRON-OXYGEN-01', 'R-PICKLE-01', 'TRACK-CLEAR-01', 'W-U01', 'W-U02', 'W-U03', 'W-U07', 'W-U08', 'W-U12', 'W-U14', 'W-U15', 'W-U17', 'WIND-SHIELD-01', 'WORD-ASSEMBLY-01'),
+        ),
+    )
+)
+
+_rbench_refresh = next(config for config in _CONFIGS if config.name == 'pi05_rbench_refresh_20261130')
+_CONFIGS.append(
+    dataclasses.replace(
+        _rbench_refresh,
+        name="pi05_rbench_robodojo",
+        exp_name="rbench-pi05-robodojo-32gpu-60k",
+        model=dataclasses.replace(_rbench_refresh.model, action_horizon=50),
+        data=dataclasses.replace(
+            _rbench_refresh.data,
+            assets=AssetsConfig(assets_dir='/project_c20250301/260401022/datasets/lerobot/rbench-pi05-v21-refresh-20261130-run/openpi-robodojo-32gpu/assets', asset_id="rbench-pi05-mixed-v2-h50"),
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("/public_fast_storage/wph/models/pi05_base_jax/params"),
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=1000, peak_lr=2.5e-5, decay_steps=30000, decay_lr=2.5e-6
+        ),
+        optimizer=_optimizer.AdamW(b1=0.9, b2=0.95, eps=1e-8, weight_decay=1e-10, clip_gradient_norm=1.0),
+        ema_decay=0.99,
+        batch_size=256,
+        seed=0,
+        fsdp_devices=2,
+        num_workers=8,
+        num_train_steps=60000,
+        log_interval=100,
+        save_interval=1000,
+        keep_period=5000,
+    )
+)
+
 _CONFIGS_DICT = {config.name: config for config in _CONFIGS}
 
 

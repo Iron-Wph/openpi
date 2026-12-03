@@ -1,7 +1,9 @@
 from collections.abc import Iterator, Sequence
+import json
 import logging
 import multiprocessing
 import os
+from pathlib import Path
 import typing
 from typing import Literal, Protocol, SupportsIndex, TypeVar
 
@@ -137,9 +139,29 @@ def create_torch_dataset(
     if repo_id == "fake":
         return FakeDataset(model_config, num_samples=1024)
 
-    dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_id)
+    if isinstance(data_config, _config.RBenchDataConfig) and data_config.dataset_root is not None:
+        root = Path(data_config.dataset_root)
+        if data_config.task_ids:
+            return torch.utils.data.ConcatDataset(
+                [
+                    _load_lerobot_repo(task, data_config, action_horizon, root=root / task)
+                    for task in data_config.task_ids
+                ]
+            )
+        return _load_lerobot_repo(repo_id, data_config, action_horizon, root=root / repo_id)
+
+    return _load_lerobot_repo(repo_id, data_config, action_horizon)
+
+
+def _load_lerobot_repo(
+    repo_id: str, data_config: _config.DataConfig, action_horizon: int, *, root: Path | None = None
+) -> Dataset:
+    if root is not None and not (root / "meta/info.json").is_file():
+        raise FileNotFoundError(f"Local LeRobot metadata not found for {repo_id}: {root / 'meta/info.json'}")
+    dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(repo_id, root=root)
     dataset = lerobot_dataset.LeRobotDataset(
-        data_config.repo_id,
+        repo_id,
+        root=root,
         delta_timestamps={
             key: [t / dataset_meta.fps for t in range(action_horizon)] for key in data_config.action_sequence_keys
         },
@@ -268,6 +290,21 @@ def create_data_loader(
     )
 
 
+def _check_rbench_training_inputs(data_config: _config.RBenchDataConfig) -> None:
+    if data_config.norm_stats is None:
+        raise ValueError("Missing norm_stats for the configured dataset. Run scripts/compute_norm_stats.py first.")
+    if not data_config.prompt_from_task or data_config.dataset_root is None:
+        return
+    repo_ids = data_config.task_ids or (data_config.repo_id,)
+    for repo_id in repo_ids:
+        path = Path(data_config.dataset_root) / str(repo_id) / "meta/tasks.jsonl"
+        with path.open() as tasks:
+            for line in tasks:
+                prompt = json.loads(line)["task"].strip()
+                if not prompt or prompt.startswith("__PENDING__"):
+                    raise ValueError(f"Training instructions are not ready: found a placeholder in {path}.")
+
+
 def create_torch_data_loader(
     data_config: _config.DataConfig,
     model_config: _model.BaseModelConfig,
@@ -299,6 +336,8 @@ def create_torch_data_loader(
             execute in the main process.
         seed: The seed to use for shuffling the data.
     """
+    if isinstance(data_config, _config.RBenchDataConfig) and not skip_norm_stats:
+        _check_rbench_training_inputs(data_config)
     dataset = create_torch_dataset(data_config, action_horizon, model_config)
     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)
 
@@ -319,7 +358,14 @@ def create_torch_data_loader(
         else:
             local_batch_size = batch_size
     else:
-        local_batch_size = batch_size // jax.process_count()
+        process_count = jax.process_count()
+        if batch_size % process_count:
+            raise ValueError(f"Batch size {batch_size} must divide across {process_count} JAX processes.")
+        local_batch_size = batch_size // process_count
+        if process_count > 1:
+            sampler = torch.utils.data.distributed.DistributedSampler(
+                dataset, num_replicas=process_count, rank=jax.process_index(), shuffle=shuffle, seed=seed, drop_last=True
+            )
 
     logging.info(f"local_batch_size: {local_batch_size}")
     data_loader = TorchDataLoader(
@@ -409,8 +455,10 @@ class TorchDataLoader:
                 execute in the main process.
             seed: The seed to use for shuffling the data.
         """
-        if jax.process_count() > 1:
-            raise NotImplementedError("Data loading with multiple processes is not supported.")
+        if framework == "jax" and jax.process_count() > 1 and not isinstance(
+            sampler, torch.utils.data.distributed.DistributedSampler
+        ):
+            raise ValueError("Multi-host JAX requires a process-local distributed sampler.")
 
         if len(dataset) < local_batch_size:
             raise ValueError(f"Local batch size ({local_batch_size}) is larger than the dataset size ({len(dataset)}).")
@@ -451,7 +499,12 @@ class TorchDataLoader:
 
     def __iter__(self):
         num_items = 0
+        epoch = 0
         while True:
+            sampler = self._data_loader.sampler
+            if self._sharding is not None and isinstance(sampler, torch.utils.data.distributed.DistributedSampler):
+                sampler.set_epoch(epoch)
+            epoch += 1
             data_iter = iter(self._data_loader)
             while True:
                 if self._num_batches is not None and num_items >= self._num_batches:

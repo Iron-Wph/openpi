@@ -20,7 +20,13 @@ def make_mesh(num_fsdp_devices: int) -> jax.sharding.Mesh:
             f"Number of devices {jax.device_count()} must be divisible by the number of FSDP devices {num_fsdp_devices}."
         )
     mesh_shape = (jax.device_count() // num_fsdp_devices, num_fsdp_devices)
-    return jax.make_mesh(mesh_shape, (BATCH_AXIS, FSDP_AXIS))
+    if jax.process_count() == 1:
+        return jax.make_mesh(mesh_shape, (BATCH_AXIS, FSDP_AXIS))
+    local_count = jax.local_device_count()
+    if local_count % num_fsdp_devices or jax.device_count() != local_count * jax.process_count():
+        raise ValueError("Each host must have the same number of devices and contain whole FSDP groups.")
+    devices = np.asarray(sorted(jax.devices(), key=lambda device: (device.process_index, device.id)))
+    return jax.sharding.Mesh(devices.reshape(mesh_shape), (BATCH_AXIS, FSDP_AXIS))
 
 
 @contextlib.contextmanager
