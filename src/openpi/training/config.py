@@ -405,6 +405,43 @@ class LeRobotRBenchDataConfig(DataConfigFactory):
 
 
 @dataclasses.dataclass(frozen=True)
+class LeRobotRBenchDualDataConfig(DataConfigFactory):
+    """RBench ARX-5 demonstrations in physical left-to-right joint order."""
+
+    base_config: tyro.conf.Suppress[RBenchDataConfig] = dataclasses.field(default_factory=RBenchDataConfig)
+    dataset_root: str | None = None
+    task_ids: tuple[str, ...] = ()
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        delta_mask = _transforms.make_bool_mask(6, -1, 6, -1)
+        repack = _transforms.RepackTransform(
+            {
+                "images": {
+                    "cam_high": "cam_high",
+                    "cam_left_wrist": "cam_left_wrist",
+                    "cam_right_wrist": "cam_right_wrist",
+                },
+                "state": "state",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
+        )
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            dataset_root=self.dataset_root,
+            task_ids=self.task_ids,
+            prompt_from_task=True,
+            repack_transforms=_transforms.Group(inputs=[repack]),
+            data_transforms=_transforms.Group(
+                inputs=[aloha_policy.AlohaInputs(adapt_to_pi=False), _transforms.DeltaActions(delta_mask)],
+                outputs=[_transforms.AbsoluteActions(delta_mask), aloha_policy.AlohaOutputs(adapt_to_pi=False)],
+            ),
+            model_transforms=ModelTransformFactory()(model_config),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
 class RLDSDroidDataConfig(DataConfigFactory):
     """
     Config for training on DROID, using RLDS data format (for efficient training on larger datasets).
@@ -790,6 +827,49 @@ _CONFIGS = [
         ).get_freeze_filter(),
         # Turn off EMA for LoRA finetuning.
         ema_decay=None,
+    ),
+    TrainConfig(
+        name="pi05_rbench_dual",
+        exp_name="rbench-dual-32gpu-60k-20261204",
+        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=True),
+        data=LeRobotRBenchDualDataConfig(
+            repo_id="rbench-dual-pi05-h50",
+            dataset_root="/project_c20250301/public/wph/datasets/rbench-dual-pi05-v21-20261204",
+            assets=AssetsConfig(
+                assets_dir="/project_c20250301/public/wph/datasets/rbench-dual-pi05-v21-20261204/assets"
+            ),
+            task_ids=(
+                "B-COFFEE-01",
+                "B-CUP-SEARCH-01",
+                "B-LABEL-UP-03",
+                "B-MATCH-LAMP-01",
+                "B-ORDER-KIT-01",
+                "B-ROT-INSERT-01",
+                "B-TOMATO-CONVEYOR-01",
+                "B-TRAY-BALL-01",
+                "B-WORD-ASSEMBLY-01",
+                "COLD-RETRIEVE-DUAL-01",
+                "D-LEAK-02-DUAL",
+                "W-U08",
+                "W-U15-DUAL",
+            ),
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("/public_fast_storage/wph/models/pi05_base_jax/params"),
+        lr_schedule=_optimizer.CosineDecaySchedule(
+            warmup_steps=1000, peak_lr=2.5e-5, decay_steps=30000, decay_lr=2.5e-6
+        ),
+        optimizer=_optimizer.AdamW(b1=0.9, b2=0.95, eps=1e-8, weight_decay=1e-10, clip_gradient_norm=1.0),
+        ema_decay=0.99,
+        batch_size=256,
+        seed=0,
+        fsdp_devices=8,
+        num_workers=8,
+        num_train_steps=60000,
+        log_interval=100,
+        save_interval=1000,
+        keep_period=5000,
+        checkpoint_base_dir="/projects/c20250301/buckets/c20250301/wph/checkpoints/pi05-rbench",
+        wandb_enabled=False,
     ),
     TrainConfig(
         name="pi05_rbench",

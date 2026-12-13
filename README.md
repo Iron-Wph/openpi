@@ -1,8 +1,32 @@
 # RBench π0.5：数据处理与训练
 
-本仓库基于 OpenPI `215abfb`，包含 RBench 单臂双相机数据适配及多机 JAX 训练代码。原 OpenPI 文档见下文。本次 32 卡实验的训练配置名为 `pi05_rbench_robodojo`；实验使用 32 个任务的混合 LeRobot v2.1 数据，训练至 60,000 步。权重、数据集、归一化文件及日志不包含在 Git 仓库中。
+本仓库基于 OpenPI `215abfb`，包含 RBench 单臂、双臂数据适配及多机 JAX 训练代码。两个配置均使用 20 Hz 控制和 50 步动作窗口，训练至 60,000 步。权重、数据集、归一化文件及日志不包含在 Git 仓库中。
 
-## 数据准备
+| 机器人 | 训练及推理配置 | 训练任务数 | [Nuoya/sft-ckpt](https://huggingface.co/Nuoya/sft-ckpt/tree/56cbbe9831769e4b00c6fbea1a813612094a15b2) 权重子目录 |
+| --- | --- | --- | --- |
+| Panda 单臂 | `pi05_rbench_robodojo` | 32 | `pi05_rbench_jax_60000` |
+| ARX5 双臂 | `pi05_rbench_dual` | 13 | `pi05_rbench_dual_jax_60000` |
+
+## ARX5 双臂训练与评测
+
+双臂数据使用主相机 `cam_high` 和两路腕部相机 `cam_left_wrist`、`cam_right_wrist`。状态和动作按左臂 6 个关节、左夹爪开度、右臂 6 个关节、右夹爪开度排列。训练时，12 个关节目标减去窗口起点的实测关节角，两路夹爪保留绝对开度。推理时，OpenPI 还原绝对关节目标并输出 14 维动作。
+
+训练配置见 [config.py](src/openpi/training/config.py) 中的 `pi05_rbench_dual`。全局 batch 为 256，`fsdp_devices=8`，EMA 为 0.99。训练前请将数据根目录、统计量目录、初始权重和 checkpoint 输出目录改为当前机器的路径。每个任务应有独立的 LeRobot 数据目录。
+
+评测使用完整的双臂 checkpoint，目录中需有 `params/` 和 `assets/rbench-dual-pi05-h50/norm_stats.json`。无需下载训练数据。以下命令在 OpenPI 环境中启动模型服务，需安装 OpenCV 并设置 `RBENCH_ROOT` 和 `CHECKPOINT_ROOT` 分别指向 RBench 源码和权重子目录的父目录。
+
+```bash
+# 在本仓库根目录执行
+export PYTHONPATH="$PWD/src:$PWD/packages/openpi-client/src:$RBENCH_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+python -m policy.vla.pi05.server \
+  --backend openpi --openpi-config pi05_rbench_dual \
+  --contract "$RBENCH_ROOT/policy/vla/pi05/arx5_dual_14dof.yaml" \
+  --checkpoint "$CHECKPOINT_ROOT/pi05_rbench_dual_jax_60000" --port 8780
+```
+
+在 RBench 仿真环境中用 `--embodiment dual_arx5_gripper` 连接该服务。运行套件时另传 `--checkpoint` 记录权重版本及子目录。
+
+## Panda 单臂数据准备
 
 1. 采集并审核 RBench HDF5：以任务、场景和 episode/seed 标识每条回合，确保视频、状态、动作与时间戳对应。此次数据为 20 Hz，使用 7 个 Franka 关节与 1 个夹爪开口。
 2. 使用 `scripts/convert_rbench_to_lerobot.py` 将 HDF5 按任务转换为 LeRobot v2.1，原始关节目标以绝对位置保存。该脚本检查采集字段、帧数和时间戳，使用多进程并以任务为单位写入；可先用少量回合试运行：
@@ -19,7 +43,7 @@
 
 训练加载时，窗口内每一步的前 7 个绝对关节目标减去窗口起点的实测关节角，第 8 维保持绝对夹爪开口。外部与腕部图像分别映射到 `image` 和 `wrist_image`，语言从任务元数据读取。模型输出再将关节增量还原为绝对目标，截取有效的 8 维。
 
-## π0.5 混合训练配置
+## Panda 单臂 π0.5 混合训练配置
 
 | 参数 | 本次实验 |
 | --- | --- |
