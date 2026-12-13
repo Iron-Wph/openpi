@@ -1,5 +1,4 @@
 from collections.abc import Iterator, Sequence
-import json
 import logging
 import multiprocessing
 import os
@@ -290,21 +289,6 @@ def create_data_loader(
     )
 
 
-def _check_rbench_training_inputs(data_config: _config.RBenchDataConfig) -> None:
-    if data_config.norm_stats is None:
-        raise ValueError("Missing norm_stats for the configured dataset. Run scripts/compute_norm_stats.py first.")
-    if not data_config.prompt_from_task or data_config.dataset_root is None:
-        return
-    repo_ids = data_config.task_ids or (data_config.repo_id,)
-    for repo_id in repo_ids:
-        path = Path(data_config.dataset_root) / str(repo_id) / "meta/tasks.jsonl"
-        with path.open() as tasks:
-            for line in tasks:
-                prompt = json.loads(line)["task"].strip()
-                if not prompt or prompt.startswith("__PENDING__"):
-                    raise ValueError(f"Training instructions are not ready: found a placeholder in {path}.")
-
-
 def create_torch_data_loader(
     data_config: _config.DataConfig,
     model_config: _model.BaseModelConfig,
@@ -337,7 +321,7 @@ def create_torch_data_loader(
         seed: The seed to use for shuffling the data.
     """
     if isinstance(data_config, _config.RBenchDataConfig) and not skip_norm_stats:
-        _check_rbench_training_inputs(data_config)
+        data_config.validate_training_inputs()
     dataset = create_torch_dataset(data_config, action_horizon, model_config)
     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)
 
@@ -364,7 +348,12 @@ def create_torch_data_loader(
         local_batch_size = batch_size // process_count
         if process_count > 1:
             sampler = torch.utils.data.distributed.DistributedSampler(
-                dataset, num_replicas=process_count, rank=jax.process_index(), shuffle=shuffle, seed=seed, drop_last=True
+                dataset,
+                num_replicas=process_count,
+                rank=jax.process_index(),
+                shuffle=shuffle,
+                seed=seed,
+                drop_last=True,
             )
 
     logging.info(f"local_batch_size: {local_batch_size}")
@@ -455,8 +444,10 @@ class TorchDataLoader:
                 execute in the main process.
             seed: The seed to use for shuffling the data.
         """
-        if framework == "jax" and jax.process_count() > 1 and not isinstance(
-            sampler, torch.utils.data.distributed.DistributedSampler
+        if (
+            framework == "jax"
+            and jax.process_count() > 1
+            and not isinstance(sampler, torch.utils.data.distributed.DistributedSampler)
         ):
             raise ValueError("Multi-host JAX requires a process-local distributed sampler.")
 

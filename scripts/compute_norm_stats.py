@@ -13,6 +13,8 @@ import openpi.models.model as _model
 import openpi.shared.normalize as normalize
 import openpi.training.config as _config
 import openpi.training.data_loader as _data_loader
+from openpi.training.rbench import stats as rbench_stats
+from openpi.training.rbench.datasets import RBenchFactory
 import openpi.transforms as transforms
 
 
@@ -88,6 +90,9 @@ def create_rlds_dataloader(
 
 def main(config_name: str, max_frames: int | None = None):
     config = _config.get_config(config_name)
+    if isinstance(config.data, RBenchFactory):
+        rbench_stats.compute(config, max_frames=max_frames)
+        return
     data_config = config.data.create(config.assets_dirs, config.model)
 
     if data_config.rlds_data_dir is not None:

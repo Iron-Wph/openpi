@@ -1,82 +1,17 @@
-# RBench π0.5：数据处理与训练
+# RBench π0.5 训练与评测
 
 本仓库基于 OpenPI `215abfb`，包含 RBench 单臂、双臂数据适配及多机 JAX 训练代码。两个配置均使用 20 Hz 控制和 50 步动作窗口，训练至 60,000 步。权重、数据集、归一化文件及日志不包含在 Git 仓库中。
 
 | 机器人 | 训练及推理配置 | 训练任务数 | [Nuoya/sft-ckpt](https://huggingface.co/Nuoya/sft-ckpt/tree/56cbbe9831769e4b00c6fbea1a813612094a15b2) 权重子目录 |
 | --- | --- | --- | --- |
-| Panda 单臂 | `pi05_rbench_robodojo` | 32 | `pi05_rbench_jax_60000` |
-| ARX5 双臂 | `pi05_rbench_dual` | 13 | `pi05_rbench_dual_jax_60000` |
+| Panda 单臂 | `pi05_rbench_panda` | 32 | `pi05_rbench_jax_60000` |
+| ARX5 双臂 | `pi05_rbench_arx5` | 13 | `pi05_rbench_dual_jax_60000` |
 
-## ARX5 双臂训练与评测
+新训练和评测使用上表中的配置名。恢复历史训练时沿用原配置名和实验名，Panda 对应 `pi05_rbench_robodojo`，ARX5 对应 `pi05_rbench_dual`。配置名参与训练输出目录的拼接。评测时直接传入已有权重路径，权重目录和归一化统计量均无需改名。
 
-双臂数据使用主相机 `cam_high` 和两路腕部相机 `cam_left_wrist`、`cam_right_wrist`。状态和动作按左臂 6 个关节、左夹爪开度、右臂 6 个关节、右夹爪开度排列。训练时，12 个关节目标减去窗口起点的实测关节角，两路夹爪保留绝对开度。推理时，OpenPI 还原绝对关节目标并输出 14 维动作。
+只做评测时，请从[安装](docs/rbench/installation.md)直接进入[权重下载与评测](docs/rbench/evaluation.md)。重新训练请按[数据转换](docs/rbench/dataset.md)、[统计量与训练](docs/rbench/training.md)的顺序操作。
 
-训练配置见 [config.py](src/openpi/training/config.py) 中的 `pi05_rbench_dual`。全局 batch 为 256，`fsdp_devices=8`，EMA 为 0.99。训练前请将数据根目录、统计量目录、初始权重和 checkpoint 输出目录改为当前机器的路径。每个任务应有独立的 LeRobot 数据目录。
-
-评测使用完整的双臂 checkpoint，目录中需有 `params/` 和 `assets/rbench-dual-pi05-h50/norm_stats.json`。无需下载训练数据。以下命令在 OpenPI 环境中启动模型服务，需安装 OpenCV 并设置 `RBENCH_ROOT` 和 `CHECKPOINT_ROOT` 分别指向 RBench 源码和权重子目录的父目录。
-
-```bash
-# 在本仓库根目录执行
-export PYTHONPATH="$PWD/src:$PWD/packages/openpi-client/src:$RBENCH_ROOT${PYTHONPATH:+:$PYTHONPATH}"
-python -m policy.vla.pi05.server \
-  --backend openpi --openpi-config pi05_rbench_dual \
-  --contract "$RBENCH_ROOT/policy/vla/pi05/arx5_dual_14dof.yaml" \
-  --checkpoint "$CHECKPOINT_ROOT/pi05_rbench_dual_jax_60000" --port 8780
-```
-
-在 RBench 仿真环境中用 `--embodiment dual_arx5_gripper` 连接该服务。运行套件时另传 `--checkpoint` 记录权重版本及子目录。
-
-## Panda 单臂数据准备
-
-1. 采集并审核 RBench HDF5：以任务、场景和 episode/seed 标识每条回合，确保视频、状态、动作与时间戳对应。此次数据为 20 Hz，使用 7 个 Franka 关节与 1 个夹爪开口。
-2. 使用 `scripts/convert_rbench_to_lerobot.py` 将 HDF5 按任务转换为 LeRobot v2.1，原始关节目标以绝对位置保存。该脚本检查采集字段、帧数和时间戳，使用多进程并以任务为单位写入；可先用少量回合试运行：
-
-   ```bash
-   uv run scripts/convert_rbench_to_lerobot.py \
-     --source /path/to/hdf5 --output /path/to/lerobot \
-     --scratch /path/to/scratch --tasks C-TR-01 --workers 1 --max-episodes 1
-   ```
-
-   输入目录结构为 `<source>/<task>/<scene>/<episode>/trajectory.hdf5`。转换脚本生成 `__PENDING__` 占位指令，必须基于每条回合来源补齐 `meta/tasks.jsonl` 并校验 episode 的 `task_index` 指向正确指令；训练加载器会拒绝占位指令。该脚本是原始转换入口，历史增量重建使用冻结白名单和额外验收流程，不能仅凭此命令复现已发布的训练集。
-3. 按训练任务清单组织每任务一个 LeRobot 目录，通过 `--data.dataset-root` 指向其父目录。本次训练读取 32 项、3,840 个回合；`D-ROLL-02` 不在本次清单内。
-4. 使用与数据及动作窗口匹配的归一化统计。此实验的 50 步窗口统计保存在 checkpoint 的 `assets/rbench-pi05-mixed-v2-h50/norm_stats.json`。数据或动作窗口改变后需重新计算。官方入口 `uv run scripts/compute_norm_stats.py --config-name pi05_rbench_robodojo` 使用当前配置加载数据，可能加载图像；本次正式统计另使用服务器的投影统计流程，并非该入口的性能记录。核对输出路径与配置中 `assets.assets_dir`/`asset_id` 一致后再训练。
-
-训练加载时，窗口内每一步的前 7 个绝对关节目标减去窗口起点的实测关节角，第 8 维保持绝对夹爪开口。外部与腕部图像分别映射到 `image` 和 `wrist_image`，语言从任务元数据读取。模型输出再将关节增量还原为绝对目标，截取有效的 8 维。
-
-## Panda 单臂 π0.5 混合训练配置
-
-| 参数 | 本次实验 |
-| --- | --- |
-| 训练方式 | 官方 `pi05_base` 初始化，BF16，全参数微调 |
-| 全局 batch / 步数 / seed | 256 / 60,000 / 0 |
-| 动作窗口 / 内部维度 | 50 步 / 32 维；机器人有效动作 8 维 |
-| 优化器 | AdamW，β=(0.9, 0.95)，eps=1e-8，weight decay=1e-10，梯度裁剪 1.0 |
-| 学习率 | 预热 1,000 步至 2.5e-5，30,000 步余弦降至 2.5e-6，之后保持 |
-| EMA | 0.99 |
-| 数据加载 | 每进程 8 个 worker；双相机、任务指令；`discrete_state_input=True` |
-| 日志 / 保存 | 每 100 步记录；每 1,000 步保存；每 5,000 步长期保留 |
-
-原配置保存着本次服务器的数据、资产及初始权重路径，换环境前需修改 `src/openpi/training/config.py` 中相应路径。目标 checkpoint 包含评测用 EMA 参数和统计量；可续训的 checkpoint 还需训练状态与优化器状态。
-
-### 4 台 × 8 卡 JAX 训练
-
-按原 OpenPI 环境安装依赖，并确保四台机器能访问相同的数据、初始权重、统计文件和 checkpoint 目录。在每台机器启动一个进程，使用相同的协调地址，`RANK` 分别设置为 0、1、2、3：
-
-```bash
-export OPENPI_JAX_COORDINATOR="<rank-0-ip>:29626"
-export OPENPI_JAX_PROCESS_COUNT=4
-export OPENPI_JAX_PROCESS_ID="$RANK"
-export XLA_PYTHON_CLIENT_PREALLOCATE=false
-uv run scripts/train.py pi05_rbench_robodojo \
-  --fsdp-devices 8 --data.dataset-root /path/to/lerobot \
-  --checkpoint-base-dir /path/to/checkpoints --exp-name formal --no-wandb-enabled
-```
-
-本次实际运行时明确使用 `--fsdp-devices 8`，即 32 卡分为四组；配置对象的默认值为 2，不传该参数不会复现本次分片。要恢复训练，四台进程使用同一 checkpoint 路径和实验名，加 `--resume`；不要以仅含模型参数的评测包代替完整训练 checkpoint。每台机器建议在各自的 tmux 会话启动进程。
-
-训练指标只能说明优化过程。评测时按训练配置处理双相机、指令、归一化和动作还原，并单独记录动作执行步数、场景、seed 与任务成功率。
-
----
+[训练配置](src/openpi/training/rbench/)按机器人维护任务清单和数据变换。RBench 仓库负责仿真、HTTP 服务与评分。下方保留上游 OpenPI 的通用说明。
 
 # openpi
 

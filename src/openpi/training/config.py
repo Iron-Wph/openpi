@@ -1,14 +1,12 @@
 """See _CONFIGS for the list of available configs."""
 
-import abc
 from collections.abc import Sequence
 import dataclasses
 import difflib
-import logging
+import os
 import pathlib
-from typing import Any, Literal, Protocol, TypeAlias
+from typing import Any, Literal, TypeAlias
 
-import etils.epath as epath
 import flax.nnx as nnx
 from typing_extensions import override
 import tyro
@@ -16,188 +14,31 @@ import tyro
 import openpi.models.model as _model
 import openpi.models.pi0_config as pi0_config
 import openpi.models.pi0_fast as pi0_fast
-import openpi.models.tokenizer as _tokenizer
 import openpi.policies.aloha_policy as aloha_policy
 import openpi.policies.droid_policy as droid_policy
 import openpi.policies.libero_policy as libero_policy
-import openpi.shared.download as _download
-import openpi.shared.normalize as _normalize
+from openpi.training import rbench
+from openpi.training.data_config import AssetsConfig
+from openpi.training.data_config import DataConfig
+from openpi.training.data_config import DataConfigFactory
+from openpi.training.data_config import GroupFactory
+from openpi.training.data_config import ModelTransformFactory
 import openpi.training.droid_rlds_dataset as droid_rlds_dataset
 import openpi.training.misc.polaris_config as polaris_config
 import openpi.training.misc.roboarena_config as roboarena_config
 import openpi.training.optimizer as _optimizer
+from openpi.training.rbench import datasets as rbench_datasets
 import openpi.training.weight_loaders as weight_loaders
 import openpi.transforms as _transforms
+
+# Keep public imports and the types referenced by earlier training configurations.
+RBenchDataConfig = rbench_datasets.RBenchDataConfig
+LeRobotRBenchDataConfig = rbench_datasets.LeRobotRBenchDataConfig
+LeRobotRBenchDualDataConfig = rbench_datasets.LeRobotRBenchDualDataConfig
 
 ModelType: TypeAlias = _model.ModelType
 # Work around a tyro issue with using nnx.filterlib.Filter directly.
 Filter: TypeAlias = nnx.filterlib.Filter
-
-
-@dataclasses.dataclass(frozen=True)
-class AssetsConfig:
-    """Determines the location of assets (e.g., norm stats) that will be used to set up the data pipeline.
-
-    These assets will be replicated inside the checkpoint under the `assets/asset_id` directory.
-
-    This can be used to load assets from a different checkpoint (e.g., base model checkpoint) or some other
-    centralized location. For example, to load the norm stats for the Trossen robot from the base model checkpoint
-    during fine-tuning, use:
-
-    ```
-    AssetsConfig(
-        assets_dir="gs://openpi-assets/checkpoints/pi0_base/assets",
-        asset_id="trossen",
-    )
-    ```
-    """
-
-    # Assets directory. If not provided, the config assets_dirs will be used. This is useful to load assets from
-    # a different checkpoint (e.g., base model checkpoint) or some other centralized location.
-    assets_dir: str | None = None
-
-    # Asset id. If not provided, the repo id will be used. This allows users to reference assets that describe
-    # different robot platforms.
-    asset_id: str | None = None
-
-
-@dataclasses.dataclass(frozen=True)
-class DataConfig:
-    # LeRobot repo id. If None, fake data will be created.
-    repo_id: str | None = None
-    # Directory within the assets directory containing the data assets.
-    asset_id: str | None = None
-    # Contains precomputed normalization stats. If None, normalization will not be performed.
-    norm_stats: dict[str, _transforms.NormStats] | None = None
-
-    # Used to adopt the inputs from a dataset specific format to a common format
-    # which is expected by the data transforms.
-    repack_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-    # Data transforms, typically include robot specific transformations. Will be applied
-    # before the data is normalized. See `model.Observation` and `model.Actions` to learn about the
-    # normalized data.
-    data_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-    # Model specific transforms. Will be applied after the data is normalized.
-    model_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-    # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.
-    use_quantile_norm: bool = False
-
-    # Names of keys that will be used by the data loader to generate the action sequence. The length of the
-    # sequence is defined by the `action_horizon` field in the model config. This should be adjusted if your
-    # LeRobot dataset is using different keys to represent the action.
-    action_sequence_keys: Sequence[str] = ("actions",)
-
-    # If true, will use the LeRobot dataset task to define the prompt.
-    prompt_from_task: bool = False
-
-    # Only used for RLDS data loader (ie currently only used for DROID).
-    rlds_data_dir: str | None = None
-    # Action space for DROID dataset.
-    action_space: droid_rlds_dataset.DroidActionSpace | None = None
-    # List of datasets to sample from: name, version, weight, and optionally filter_dict_path
-    datasets: Sequence[droid_rlds_dataset.RLDSDataset] = ()
-
-
-class GroupFactory(Protocol):
-    def __call__(self, model_config: _model.BaseModelConfig) -> _transforms.Group:
-        """Create a group."""
-
-
-@dataclasses.dataclass(frozen=True)
-class ModelTransformFactory(GroupFactory):
-    """Creates model transforms for standard pi0 models."""
-
-    # If provided, will determine the default prompt that be used by the model.
-    default_prompt: str | None = None
-
-    def __call__(self, model_config: _model.BaseModelConfig) -> _transforms.Group:
-        match model_config.model_type:
-            case _model.ModelType.PI0:
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.InjectDefaultPrompt(self.default_prompt),
-                        _transforms.ResizeImages(224, 224),
-                        _transforms.TokenizePrompt(
-                            _tokenizer.PaligemmaTokenizer(model_config.max_token_len),
-                        ),
-                        _transforms.PadStatesAndActions(model_config.action_dim),
-                    ],
-                )
-            case _model.ModelType.PI05:
-                assert isinstance(model_config, pi0_config.Pi0Config)
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.InjectDefaultPrompt(self.default_prompt),
-                        _transforms.ResizeImages(224, 224),
-                        _transforms.TokenizePrompt(
-                            _tokenizer.PaligemmaTokenizer(model_config.max_token_len),
-                            discrete_state_input=model_config.discrete_state_input,
-                        ),
-                        _transforms.PadStatesAndActions(model_config.action_dim),
-                    ],
-                )
-            case _model.ModelType.PI0_FAST:
-                tokenizer_cls = (
-                    _tokenizer.FASTTokenizer
-                    if model_config.fast_model_tokenizer is None
-                    else model_config.fast_model_tokenizer
-                )
-                tokenizer_kwargs = (
-                    {} if model_config.fast_model_tokenizer_kwargs is None else model_config.fast_model_tokenizer_kwargs
-                )
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.InjectDefaultPrompt(self.default_prompt),
-                        _transforms.ResizeImages(224, 224),
-                        _transforms.TokenizeFASTInputs(
-                            tokenizer_cls(model_config.max_token_len, **tokenizer_kwargs),
-                        ),
-                    ],
-                    outputs=[
-                        _transforms.ExtractFASTActions(
-                            tokenizer_cls(model_config.max_token_len, **tokenizer_kwargs),
-                            action_horizon=model_config.action_horizon,
-                            action_dim=model_config.action_dim,
-                        )
-                    ],
-                )
-
-
-@dataclasses.dataclass(frozen=True)
-class DataConfigFactory(abc.ABC):
-    # The LeRobot repo id.
-    repo_id: str = tyro.MISSING
-    # Determines how the assets will be loaded.
-    assets: AssetsConfig = dataclasses.field(default_factory=AssetsConfig)
-    # Base config that will be updated by the factory.
-    base_config: tyro.conf.Suppress[DataConfig | None] = None
-
-    @abc.abstractmethod
-    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
-        """Create a data config."""
-
-    def create_base_config(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
-        repo_id = self.repo_id if self.repo_id is not tyro.MISSING else None
-        asset_id = self.assets.asset_id or repo_id
-        return dataclasses.replace(
-            self.base_config or DataConfig(),
-            repo_id=repo_id,
-            asset_id=asset_id,
-            norm_stats=self._load_norm_stats(epath.Path(self.assets.assets_dir or assets_dirs), asset_id),
-            use_quantile_norm=model_config.model_type != ModelType.PI0,
-        )
-
-    def _load_norm_stats(self, assets_dir: epath.Path, asset_id: str | None) -> dict[str, _transforms.NormStats] | None:
-        if asset_id is None:
-            return None
-        try:
-            data_assets_dir = str(assets_dir / asset_id)
-            norm_stats = _normalize.load(_download.maybe_download(data_assets_dir))
-            logging.info(f"Loaded norm stats from {data_assets_dir}")
-            return norm_stats
-        except FileNotFoundError:
-            logging.info(f"Norm stats not found in {data_assets_dir}, skipping.")
-        return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -352,92 +193,6 @@ class LeRobotLiberoDataConfig(DataConfigFactory):
             repack_transforms=repack_transform,
             data_transforms=data_transforms,
             model_transforms=model_transforms,
-        )
-
-
-def _rbench_output_actions(data: _transforms.DataDict) -> _transforms.DataDict:
-    return {"actions": data["actions"][..., :8]}
-
-
-@dataclasses.dataclass(frozen=True)
-class RBenchDataConfig(DataConfig):
-    """Resolved local LeRobot sources for RBench."""
-
-    dataset_root: str | None = None
-    task_ids: tuple[str, ...] = ()
-
-
-@dataclasses.dataclass(frozen=True)
-class LeRobotRBenchDataConfig(DataConfigFactory):
-    """Single-arm RBench data with two cameras and seven joint targets plus gripper width."""
-
-    base_config: tyro.conf.Suppress[RBenchDataConfig] = dataclasses.field(default_factory=RBenchDataConfig)
-    dataset_root: str | None = None
-    task_ids: tuple[str, ...] = ()
-
-    @override
-    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
-        delta_mask = _transforms.make_bool_mask(7, -1)
-        repack = _transforms.RepackTransform(
-            {
-                "observation/image": "image",
-                "observation/wrist_image": "wrist_image",
-                "observation/state": "state",
-                "actions": "actions",
-                "prompt": "prompt",
-            }
-        )
-        return dataclasses.replace(
-            self.create_base_config(assets_dirs, model_config),
-            prompt_from_task=True,
-            dataset_root=self.dataset_root,
-            task_ids=self.task_ids,
-            repack_transforms=_transforms.Group(inputs=[repack]),
-            data_transforms=_transforms.Group(
-                inputs=[
-                    libero_policy.LiberoInputs(model_type=model_config.model_type),
-                    _transforms.DeltaActions(delta_mask),
-                ],
-                outputs=[_transforms.AbsoluteActions(delta_mask), _rbench_output_actions],
-            ),
-            model_transforms=ModelTransformFactory()(model_config),
-        )
-
-
-@dataclasses.dataclass(frozen=True)
-class LeRobotRBenchDualDataConfig(DataConfigFactory):
-    """RBench ARX-5 demonstrations in physical left-to-right joint order."""
-
-    base_config: tyro.conf.Suppress[RBenchDataConfig] = dataclasses.field(default_factory=RBenchDataConfig)
-    dataset_root: str | None = None
-    task_ids: tuple[str, ...] = ()
-
-    @override
-    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
-        delta_mask = _transforms.make_bool_mask(6, -1, 6, -1)
-        repack = _transforms.RepackTransform(
-            {
-                "images": {
-                    "cam_high": "cam_high",
-                    "cam_left_wrist": "cam_left_wrist",
-                    "cam_right_wrist": "cam_right_wrist",
-                },
-                "state": "state",
-                "actions": "actions",
-                "prompt": "prompt",
-            }
-        )
-        return dataclasses.replace(
-            self.create_base_config(assets_dirs, model_config),
-            dataset_root=self.dataset_root,
-            task_ids=self.task_ids,
-            prompt_from_task=True,
-            repack_transforms=_transforms.Group(inputs=[repack]),
-            data_transforms=_transforms.Group(
-                inputs=[aloha_policy.AlohaInputs(adapt_to_pi=False), _transforms.DeltaActions(delta_mask)],
-                outputs=[_transforms.AbsoluteActions(delta_mask), aloha_policy.AlohaOutputs(adapt_to_pi=False)],
-            ),
-            model_transforms=ModelTransformFactory()(model_config),
         )
 
 
@@ -642,8 +397,6 @@ class TrainConfig:
             raise ValueError("Cannot resume and overwrite at the same time.")
 
 
-_RBENCH_DATASETS = "/project_c20250301/260401022/datasets"
-
 # Use `get_config` if you need to get a config by name in your code.
 _CONFIGS = [
     #
@@ -828,101 +581,7 @@ _CONFIGS = [
         # Turn off EMA for LoRA finetuning.
         ema_decay=None,
     ),
-    TrainConfig(
-        name="pi05_rbench_dual",
-        exp_name="rbench-dual-32gpu-60k-20261204",
-        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=True),
-        data=LeRobotRBenchDualDataConfig(
-            repo_id="rbench-dual-pi05-h50",
-            dataset_root="/project_c20250301/public/wph/datasets/rbench-dual-pi05-v21-20261204",
-            assets=AssetsConfig(
-                assets_dir="/project_c20250301/public/wph/datasets/rbench-dual-pi05-v21-20261204/assets"
-            ),
-            task_ids=(
-                "B-COFFEE-01",
-                "B-CUP-SEARCH-01",
-                "B-LABEL-UP-03",
-                "B-MATCH-LAMP-01",
-                "B-ORDER-KIT-01",
-                "B-ROT-INSERT-01",
-                "B-TOMATO-CONVEYOR-01",
-                "B-TRAY-BALL-01",
-                "B-WORD-ASSEMBLY-01",
-                "COLD-RETRIEVE-DUAL-01",
-                "D-LEAK-02-DUAL",
-                "W-U08",
-                "W-U15-DUAL",
-            ),
-        ),
-        weight_loader=weight_loaders.CheckpointWeightLoader("/public_fast_storage/wph/models/pi05_base_jax/params"),
-        lr_schedule=_optimizer.CosineDecaySchedule(
-            warmup_steps=1000, peak_lr=2.5e-5, decay_steps=30000, decay_lr=2.5e-6
-        ),
-        optimizer=_optimizer.AdamW(b1=0.9, b2=0.95, eps=1e-8, weight_decay=1e-10, clip_gradient_norm=1.0),
-        ema_decay=0.99,
-        batch_size=256,
-        seed=0,
-        fsdp_devices=8,
-        num_workers=8,
-        num_train_steps=60000,
-        log_interval=100,
-        save_interval=1000,
-        keep_period=5000,
-        checkpoint_base_dir="/projects/c20250301/buckets/c20250301/wph/checkpoints/pi05-rbench",
-        wandb_enabled=False,
-    ),
-    TrainConfig(
-        name="pi05_rbench",
-        exp_name="rbench-pi05-mixed-v1",
-        model=pi0_config.Pi0Config(pi05=True, action_horizon=10, discrete_state_input=True),
-        data=LeRobotRBenchDataConfig(
-            # This identifier also names the shared norm_stats directory.
-            repo_id="rbench-pi05-mixed-v1",
-            dataset_root=f"{_RBENCH_DATASETS}/lerobot/rbench-pi05-v21",
-            # Train on all frames in the selected repos with the stock shuffled sampler.
-            task_ids=(
-                "BALL-REFLECT-01",
-                "BASKET-RECOVER-01",
-                "BOOK-EXTRACT-01",
-                "C-TR-01",
-                "C-TR-02",
-                "CARTON-SHIP-01",
-                "COLD-RETRIEVE-01",
-                "CUP-SEARCH-01",
-                "D-LEAK-02",
-                "D-ROLL-02",
-                "F-DEV-01",
-                "L-CARBONATE-01",
-                "L-DISTILL-01",
-                "L-EXTRACT-01",
-                "L-TITRATE-01",
-                "LID-PROP-01",
-                "PANCAKE-FLIP-01",
-                "R-ELECTRORECOVERY-01",
-                "R-FOAM-01",
-                "R-IRON-OXYGEN-01",
-                "R-PICKLE-01",
-                "TRACK-CLEAR-01",
-                "W-U01",
-                "W-U02",
-                "W-U03",
-                "W-U07",
-                "W-U08",
-                "W-U12",
-                "W-U14",
-                "W-U15",
-                "W-U17",
-                "WIND-SHIELD-01",
-                "WORD-ASSEMBLY-01",
-            ),
-        ),
-        assets_base_dir=f"{_RBENCH_DATASETS}/openpi-assets",
-        checkpoint_base_dir=f"{_RBENCH_DATASETS}/openpi-checkpoints",
-        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
-        batch_size=32,
-        num_workers=2,
-        num_train_steps=30_000,
-    ),
+    *rbench.get_configs(TrainConfig),
     TrainConfig(
         name="pi05_libero",
         model=pi0_config.Pi0Config(pi05=True, action_horizon=10, discrete_state_input=False),
@@ -1054,7 +713,7 @@ _CONFIGS = [
         data=RLDSDroidDataConfig(
             repo_id="droid",
             # Set this to the path to your DROID RLDS dataset (the parent directory of the `droid` directory).
-            rlds_data_dir="/mnt/pi-data/kevin",
+            rlds_data_dir=os.getenv("DROID_RLDS_DATA_DIR", "./data/droid"),
             action_space=droid_rlds_dataset.DroidActionSpace.JOINT_POSITION,
             assets=AssetsConfig(
                 assets_dir="gs://openpi-assets/checkpoints/pi05_base/assets/",
@@ -1153,58 +812,11 @@ _CONFIGS = [
     *polaris_config.get_polaris_configs(),
 ]
 
-if len({config.name for config in _CONFIGS}) != len(_CONFIGS):
-    raise ValueError("Config names must be unique.")
-
-# RBench refresh uses the same model and optimizer as the existing OpenPI recipe.
-_rbench_refresh_base = next(config for config in _CONFIGS if config.name == "pi05_rbench")
-_CONFIGS.append(
-    dataclasses.replace(
-        _rbench_refresh_base,
-        name='pi05_rbench_refresh_20261130',
-        exp_name="rbench-pi05-mixed-v2",
-        data=dataclasses.replace(
-            _rbench_refresh_base.data,
-            repo_id="rbench-pi05-mixed-v2",
-            assets=AssetsConfig(
-                assets_dir=f"{_RBENCH_DATASETS}/openpi-assets/pi05_rbench",
-                asset_id="rbench-pi05-mixed-v2",
-            ),
-            dataset_root='/project_c20250301/260401022/datasets/lerobot/rbench-pi05-v21-refresh-20261130-run/openpi-task-roots',
-            task_ids=('BALL-REFLECT-01', 'BASKET-RECOVER-01', 'BOOK-EXTRACT-01', 'C-TR-01', 'C-TR-02', 'CARTON-SHIP-01', 'COLD-RETRIEVE-01', 'CUP-SEARCH-01', 'D-LEAK-02', 'F-DEV-01', 'L-CARBONATE-01', 'L-DISTILL-01', 'L-EXTRACT-01', 'L-TITRATE-01', 'LID-PROP-01', 'PANCAKE-FLIP-01', 'R-ELECTRORECOVERY-01', 'R-FOAM-01', 'R-IRON-OXYGEN-01', 'R-PICKLE-01', 'TRACK-CLEAR-01', 'W-U01', 'W-U02', 'W-U03', 'W-U07', 'W-U08', 'W-U12', 'W-U14', 'W-U15', 'W-U17', 'WIND-SHIELD-01', 'WORD-ASSEMBLY-01'),
-        ),
-    )
-)
-
-_rbench_refresh = next(config for config in _CONFIGS if config.name == 'pi05_rbench_refresh_20261130')
-_CONFIGS.append(
-    dataclasses.replace(
-        _rbench_refresh,
-        name="pi05_rbench_robodojo",
-        exp_name="rbench-pi05-robodojo-32gpu-60k",
-        model=dataclasses.replace(_rbench_refresh.model, action_horizon=50),
-        data=dataclasses.replace(
-            _rbench_refresh.data,
-            assets=AssetsConfig(assets_dir='/project_c20250301/260401022/datasets/lerobot/rbench-pi05-v21-refresh-20261130-run/openpi-robodojo-32gpu/assets', asset_id="rbench-pi05-mixed-v2-h50"),
-        ),
-        weight_loader=weight_loaders.CheckpointWeightLoader("/public_fast_storage/wph/models/pi05_base_jax/params"),
-        lr_schedule=_optimizer.CosineDecaySchedule(
-            warmup_steps=1000, peak_lr=2.5e-5, decay_steps=30000, decay_lr=2.5e-6
-        ),
-        optimizer=_optimizer.AdamW(b1=0.9, b2=0.95, eps=1e-8, weight_decay=1e-10, clip_gradient_norm=1.0),
-        ema_decay=0.99,
-        batch_size=256,
-        seed=0,
-        fsdp_devices=2,
-        num_workers=8,
-        num_train_steps=60000,
-        log_interval=100,
-        save_interval=1000,
-        keep_period=5000,
-    )
-)
-
 _CONFIGS_DICT = {config.name: config for config in _CONFIGS}
+if len(_CONFIGS_DICT) != len(_CONFIGS) or _CONFIGS_DICT.keys() & rbench.LEGACY_NAMES.keys():
+    raise ValueError("Config names must be unique.")
+for _old_name, _new_name in rbench.LEGACY_NAMES.items():
+    _CONFIGS_DICT[_old_name] = dataclasses.replace(_CONFIGS_DICT[_new_name], name=_old_name)
 
 
 def cli() -> TrainConfig:

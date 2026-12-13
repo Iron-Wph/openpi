@@ -1,0 +1,33 @@
+import os
+
+from openpi.training.rbench.datasets import LeRobotRBenchDualDataConfig
+
+TASKS = (
+    "B-COFFEE-01",
+    "B-CUP-SEARCH-01",
+    "B-LABEL-UP-03",
+    "B-MATCH-LAMP-01",
+    "B-ORDER-KIT-01",
+    "B-ROT-INSERT-01",
+    "B-TOMATO-CONVEYOR-01",
+    "B-TRAY-BALL-01",
+    "B-WORD-ASSEMBLY-01",
+    "COLD-RETRIEVE-DUAL-01",
+    "D-LEAK-02-DUAL",
+    "W-U08",
+    "W-U15-DUAL",
+)
+
+
+def recipe():
+    return {
+        "name": "pi05_rbench_arx5",
+        "exp_name": "rbench-dual-32gpu-60k-20261204",
+        "data": LeRobotRBenchDualDataConfig(
+            repo_id="rbench-dual-pi05-h50",
+            dataset_root=os.getenv("RBENCH_ARX5_DATASET_ROOT", "./data/rbench/arx5"),
+            task_ids=TASKS,
+        ),
+        "fsdp_devices": 8,
+        "wandb_enabled": False,
+    }
