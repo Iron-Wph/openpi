@@ -3,7 +3,7 @@ import os
 
 import openpi.models.pi0_config as pi0_config
 from openpi.training.data_config import AssetsConfig
-from openpi.training.rbench.datasets import LeRobotRBenchDataConfig
+from openpi.training.ruabench.datasets import LeRobotRUABenchDataConfig
 
 TASKS = (
     "BALL-REFLECT-01",
@@ -43,12 +43,12 @@ TASKS = (
 
 def recipe():
     return {
-        "name": "pi05_rbench_panda",
-        "exp_name": "rbench-pi05-robodojo-32gpu-60k",
-        "data": LeRobotRBenchDataConfig(
-            repo_id="rbench-pi05-mixed-v2",
-            assets=AssetsConfig(asset_id="rbench-pi05-mixed-v2-h50"),
-            dataset_root=os.getenv("RBENCH_PANDA_DATASET_ROOT", "./data/rbench/panda"),
+        "name": "pi05_ruabench_panda",
+        "exp_name": "ruabench-pi05-robodojo-32gpu-60k",
+        "data": LeRobotRUABenchDataConfig(
+            repo_id="ruabench-pi05-mixed-v2",
+            assets=AssetsConfig(asset_id="ruabench-panda-pi05-h50"),
+            dataset_root=os.getenv("RUABENCH_PANDA_DATASET_ROOT", "./data/ruabench/panda"),
             task_ids=TASKS,
         ),
         "fsdp_devices": 2,
@@ -72,11 +72,11 @@ def legacy_configs(train_config, common):
         )
         for name, repo_id, tasks, root in (
             (
-                "pi05_rbench",
-                "rbench-pi05-mixed-v1",
+                "pi05_ruabench",
+                "ruabench-pi05-mixed-v1",
                 original_tasks,
-                os.getenv("RBENCH_PANDA_V1_DATASET_ROOT", "./data/rbench/panda-v1"),
+                os.getenv("RUABENCH_PANDA_V1_DATASET_ROOT", "./data/ruabench/panda-v1"),
             ),
-            ("pi05_rbench_refresh_20261130", "rbench-pi05-mixed-v2", TASKS, data.dataset_root),
+            ("pi05_ruabench_refresh_20261130", "ruabench-pi05-mixed-v2", TASKS, data.dataset_root),
         )
     ]

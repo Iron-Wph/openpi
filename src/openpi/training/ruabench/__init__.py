@@ -1,25 +1,25 @@
-"""RBench recipes and compatibility names for existing checkpoint directories."""
+"""RUABench recipes and compatibility names for existing checkpoint directories."""
 
 import os
 
 import openpi.models.pi0_config as pi0_config
 import openpi.training.optimizer as optimizer
-from openpi.training.rbench import arx5
-from openpi.training.rbench import panda
+from openpi.training.ruabench import arx5
+from openpi.training.ruabench import panda
 import openpi.training.weight_loaders as weight_loaders
 
 LEGACY_NAMES = {
-    "pi05_rbench_robodojo": "pi05_rbench_panda",
-    "pi05_rbench_dual": "pi05_rbench_arx5",
+    "pi05_ruabench_robodojo": "pi05_ruabench_panda",
+    "pi05_ruabench_dual": "pi05_ruabench_arx5",
 }
 
 
 def get_configs(train_config):
     common = {
-        "assets_base_dir": os.getenv("RBENCH_ASSETS_DIR", "./assets"),
-        "checkpoint_base_dir": os.getenv("RBENCH_CHECKPOINTS_DIR", "./checkpoints"),
+        "assets_base_dir": os.getenv("RUABENCH_ASSETS_DIR", "./assets"),
+        "checkpoint_base_dir": os.getenv("RUABENCH_CHECKPOINTS_DIR", "./checkpoints"),
         "weight_loader": weight_loaders.CheckpointWeightLoader(
-            os.getenv("RBENCH_PI05_BASE_PARAMS", "gs://openpi-assets/checkpoints/pi05_base/params")
+            os.getenv("RUABENCH_PI05_BASE_PARAMS", "gs://openpi-assets/checkpoints/pi05_base/params")
         ),
     }
     baseline = dict(

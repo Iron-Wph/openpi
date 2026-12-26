@@ -7,7 +7,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from openpi.shared import normalize
-from openpi.training.rbench.datasets import RBenchFactory
+from openpi.training.ruabench.datasets import RUABenchFactory
 import openpi.transforms as tr
 
 
@@ -34,8 +34,8 @@ def _episodes(root):
 
 def compute(config, max_frames=None):
     factory = config.data
-    if not isinstance(factory, RBenchFactory) or not factory.dataset_root:
-        raise ValueError("Select an RBench configuration with local task directories")
+    if not isinstance(factory, RUABenchFactory) or not factory.dataset_root:
+        raise ValueError("Select a RUABench configuration with local task directories")
     if max_frames is not None and max_frames < 2:
         raise ValueError("Statistics require at least two frames")
     _, group = factory.robot_transforms(config.model)

@@ -1,4 +1,4 @@
-"""Compute RBench statistics using the same task list and asset ID as training."""
+"""Compute RUABench statistics using the same task list and asset ID as training."""
 
 import dataclasses
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import tyro
 
 from openpi.training.config import get_config
-from openpi.training.rbench import stats
+from openpi.training.ruabench import stats
 
 
 def main(

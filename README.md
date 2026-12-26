@@ -1,17 +1,17 @@
-# RBench π0.5 训练与评测
+# RUABench π0.5 训练与评测
 
-本仓库基于 OpenPI `215abfb`，包含 RBench 单臂、双臂数据适配及多机 JAX 训练代码。两个配置均使用 20 Hz 控制和 50 步动作窗口，训练至 60,000 步。权重、数据集、归一化文件及日志不包含在 Git 仓库中。
+本仓库基于 OpenPI `215abfb`，包含 RUABench 单臂、双臂数据适配及多机 JAX 训练代码。两个配置均使用 20 Hz 控制和 50 步动作窗口，训练至 60,000 步。权重、数据集、归一化文件及日志不包含在 Git 仓库中。
 
-| 机器人 | 训练及推理配置 | 训练任务数 | [Nuoya/sft-ckpt](https://huggingface.co/Nuoya/sft-ckpt/tree/56cbbe9831769e4b00c6fbea1a813612094a15b2) 权重子目录 |
+| 机器人 | 训练及推理配置 | 训练任务数 | [RLinf/RUABench](https://huggingface.co/datasets/RLinf/RUABench/tree/main/ckpt) 权重目录 |
 | --- | --- | --- | --- |
-| Panda 单臂 | `pi05_rbench_panda` | 32 | `pi05_rbench_jax_60000` |
-| ARX5 双臂 | `pi05_rbench_arx5` | 13 | `pi05_rbench_dual_jax_60000` |
+| Panda 单臂 | `pi05_ruabench_panda` | 32 | `ckpt/panda_gripper/pi05` |
+| ARX5 双臂 | `pi05_ruabench_arx5` | 13 | `ckpt/dual_arx5_gripper/pi05` |
 
-新训练和评测使用上表中的配置名。恢复历史训练时沿用原配置名和实验名，Panda 对应 `pi05_rbench_robodojo`，ARX5 对应 `pi05_rbench_dual`。配置名参与训练输出目录的拼接。评测时直接传入已有权重路径，权重目录和归一化统计量均无需改名。
+新训练和评测使用上表中的配置名。恢复历史训练时沿用兼容配置名和实验名，Panda 对应 `pi05_ruabench_robodojo`，ARX5 对应 `pi05_ruabench_dual`。配置名参与训练输出目录的拼接。评测时直接传入准备好的权重路径，权重目录和归一化统计量均无需改名。
 
-只做评测时，请从[安装](docs/rbench/installation.md)直接进入[权重下载与评测](docs/rbench/evaluation.md)。重新训练请按[数据转换](docs/rbench/dataset.md)、[统计量与训练](docs/rbench/training.md)的顺序操作。
+只做评测时，请从[安装](docs/ruabench/installation.md)直接进入[权重下载与评测](docs/ruabench/evaluation.md)。重新训练请按[数据转换](docs/ruabench/dataset.md)、[统计量与训练](docs/ruabench/training.md)的顺序操作。
 
-[训练配置](src/openpi/training/rbench/)按机器人维护任务清单和数据变换。RBench 仓库负责仿真、HTTP 服务与评分。下方保留上游 OpenPI 的通用说明。
+[训练配置](src/openpi/training/ruabench/)按机器人维护任务清单和数据变换。RUABench 仓库负责仿真、HTTP 服务与评分。下方保留上游 OpenPI 的通用说明。
 
 # openpi
 

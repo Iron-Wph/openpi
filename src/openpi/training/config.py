@@ -17,7 +17,7 @@ import openpi.models.pi0_fast as pi0_fast
 import openpi.policies.aloha_policy as aloha_policy
 import openpi.policies.droid_policy as droid_policy
 import openpi.policies.libero_policy as libero_policy
-from openpi.training import rbench
+from openpi.training import ruabench
 from openpi.training.data_config import AssetsConfig
 from openpi.training.data_config import DataConfig
 from openpi.training.data_config import DataConfigFactory
@@ -27,14 +27,14 @@ import openpi.training.droid_rlds_dataset as droid_rlds_dataset
 import openpi.training.misc.polaris_config as polaris_config
 import openpi.training.misc.roboarena_config as roboarena_config
 import openpi.training.optimizer as _optimizer
-from openpi.training.rbench import datasets as rbench_datasets
+from openpi.training.ruabench import datasets as ruabench_datasets
 import openpi.training.weight_loaders as weight_loaders
 import openpi.transforms as _transforms
 
 # Keep public imports and the types referenced by earlier training configurations.
-RBenchDataConfig = rbench_datasets.RBenchDataConfig
-LeRobotRBenchDataConfig = rbench_datasets.LeRobotRBenchDataConfig
-LeRobotRBenchDualDataConfig = rbench_datasets.LeRobotRBenchDualDataConfig
+RUABenchDataConfig = ruabench_datasets.RUABenchDataConfig
+LeRobotRUABenchDataConfig = ruabench_datasets.LeRobotRUABenchDataConfig
+LeRobotRUABenchDualDataConfig = ruabench_datasets.LeRobotRUABenchDualDataConfig
 
 ModelType: TypeAlias = _model.ModelType
 # Work around a tyro issue with using nnx.filterlib.Filter directly.
@@ -581,7 +581,7 @@ _CONFIGS = [
         # Turn off EMA for LoRA finetuning.
         ema_decay=None,
     ),
-    *rbench.get_configs(TrainConfig),
+    *ruabench.get_configs(TrainConfig),
     TrainConfig(
         name="pi05_libero",
         model=pi0_config.Pi0Config(pi05=True, action_horizon=10, discrete_state_input=False),
@@ -813,9 +813,9 @@ _CONFIGS = [
 ]
 
 _CONFIGS_DICT = {config.name: config for config in _CONFIGS}
-if len(_CONFIGS_DICT) != len(_CONFIGS) or _CONFIGS_DICT.keys() & rbench.LEGACY_NAMES.keys():
+if len(_CONFIGS_DICT) != len(_CONFIGS) or _CONFIGS_DICT.keys() & ruabench.LEGACY_NAMES.keys():
     raise ValueError("Config names must be unique.")
-for _old_name, _new_name in rbench.LEGACY_NAMES.items():
+for _old_name, _new_name in ruabench.LEGACY_NAMES.items():
     _CONFIGS_DICT[_old_name] = dataclasses.replace(_CONFIGS_DICT[_new_name], name=_old_name)
 
 

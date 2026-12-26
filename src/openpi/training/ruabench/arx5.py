@@ -1,6 +1,6 @@
 import os
 
-from openpi.training.rbench.datasets import LeRobotRBenchDualDataConfig
+from openpi.training.ruabench.datasets import LeRobotRUABenchDualDataConfig
 
 TASKS = (
     "B-COFFEE-01",
@@ -21,11 +21,11 @@ TASKS = (
 
 def recipe():
     return {
-        "name": "pi05_rbench_arx5",
-        "exp_name": "rbench-dual-32gpu-60k-20261204",
-        "data": LeRobotRBenchDualDataConfig(
-            repo_id="rbench-dual-pi05-h50",
-            dataset_root=os.getenv("RBENCH_ARX5_DATASET_ROOT", "./data/rbench/arx5"),
+        "name": "pi05_ruabench_arx5",
+        "exp_name": "ruabench-dual-32gpu-60k-20261204",
+        "data": LeRobotRUABenchDualDataConfig(
+            repo_id="ruabench-arx5-pi05-h50",
+            dataset_root=os.getenv("RUABENCH_ARX5_DATASET_ROOT", "./data/ruabench/arx5"),
             task_ids=TASKS,
         ),
         "fsdp_devices": 8,

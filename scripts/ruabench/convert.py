@@ -1,4 +1,4 @@
-"""Convert offline RBench trajectories to LeRobot v2.1 for OpenPI."""
+"""Convert offline RUABench trajectories to LeRobot v2.1 for OpenPI."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -49,13 +49,13 @@ class Recording:
 
 PANDA = Recording(
     "panda",
-    "rbench.expert.hdf5.v1",
+    "ruabench.expert.hdf5.v1",
     [f"panda_joint{i}" for i in range(1, 8)] + ["finger_gap_m"],
     {"image": "agentview", "wrist_image": "wrist"},
 )
 ARX5 = Recording(
     "arx5",
-    "rbench.expert.hdf5.v2",
+    "ruabench.expert.hdf5.v2",
     [f"{arm}/{name}" for arm in ("left", "right") for name in [*ARX5_JOINTS, "finger_gap_m"]],
     {"cam_high": "agentview", "cam_left_wrist": "wrist_left", "cam_right_wrist": "wrist_right"},
 )

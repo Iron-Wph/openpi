@@ -8,8 +8,8 @@ from openpi.training import config
 @pytest.mark.parametrize(
     ("current", "legacy", "asset_id"),
     [
-        ("pi05_rbench_panda", "pi05_rbench_robodojo", "rbench-pi05-mixed-v2-h50"),
-        ("pi05_rbench_arx5", "pi05_rbench_dual", "rbench-dual-pi05-h50"),
+        ("pi05_ruabench_panda", "pi05_ruabench_robodojo", "ruabench-panda-pi05-h50"),
+        ("pi05_ruabench_arx5", "pi05_ruabench_dual", "ruabench-arx5-pi05-h50"),
     ],
 )
 def test_resume_keeps_legacy_directories(tmp_path, current, legacy, asset_id):

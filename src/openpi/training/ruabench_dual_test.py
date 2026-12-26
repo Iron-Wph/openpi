@@ -6,13 +6,13 @@ from openpi import transforms
 from openpi.training import config
 
 
-def test_rbench_dual_camera_order_and_action_round_trip(tmp_path, monkeypatch):
+def test_ruabench_dual_camera_order_and_action_round_trip(tmp_path, monkeypatch):
     # Exercise the robot transforms without downloading the language tokenizer.
     monkeypatch.setattr(config.ModelTransformFactory, "__call__", lambda self, model: transforms.Group())
-    recipe = config.get_config("pi05_rbench_arx5")
+    recipe = config.get_config("pi05_ruabench_arx5")
     factory = dataclasses.replace(recipe.data, assets=config.AssetsConfig(assets_dir=str(tmp_path)))
     data = factory.create(tmp_path, recipe.model)
-    assert data.asset_id == "rbench-dual-pi05-h50"
+    assert data.asset_id == "ruabench-arx5-pi05-h50"
     assert data.use_quantile_norm
 
     state = np.linspace(-0.5, 0.5, 14, dtype=np.float32)

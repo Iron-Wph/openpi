@@ -1,4 +1,4 @@
-"""RBench camera mappings and action transforms for training and inference."""
+"""RUABench camera mappings and action transforms for training and inference."""
 
 from openpi.policies import aloha_policy
 from openpi.policies import libero_policy

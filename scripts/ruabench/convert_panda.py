@@ -1,4 +1,4 @@
-"""Convert panda RBench recordings to per-task LeRobot v2.1 repositories."""
+"""Convert panda RUABench recordings to per-task LeRobot v2.1 repositories."""
 
 if __package__:
     from .convert import PANDA

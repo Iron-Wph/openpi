@@ -1,4 +1,4 @@
-"""Local per-task LeRobot v2.1 sources shared by RBench recipes."""
+"""Local per-task LeRobot v2.1 sources shared by RUABench recipes."""
 
 import abc
 import dataclasses
@@ -11,11 +11,11 @@ import tyro
 from openpi.training.data_config import DataConfig
 from openpi.training.data_config import DataConfigFactory
 from openpi.training.data_config import ModelTransformFactory
-from openpi.training.rbench import transforms
+from openpi.training.ruabench import transforms
 
 
 @dataclasses.dataclass(frozen=True)
-class RBenchDataConfig(DataConfig):
+class RUABenchDataConfig(DataConfig):
     dataset_root: str | None = None
     task_ids: tuple[str, ...] = ()
 
@@ -34,8 +34,8 @@ class RBenchDataConfig(DataConfig):
 
 
 @dataclasses.dataclass(frozen=True)
-class RBenchFactory(DataConfigFactory):
-    base_config: tyro.conf.Suppress[RBenchDataConfig] = dataclasses.field(default_factory=RBenchDataConfig)
+class RUABenchFactory(DataConfigFactory):
+    base_config: tyro.conf.Suppress[RUABenchDataConfig] = dataclasses.field(default_factory=RUABenchDataConfig)
     dataset_root: str | None = None
     task_ids: tuple[str, ...] = ()
 
@@ -44,7 +44,7 @@ class RBenchFactory(DataConfigFactory):
         """Build the repacking and robot transform groups."""
 
     @override
-    def create(self, assets_dirs: Path, model_config) -> RBenchDataConfig:
+    def create(self, assets_dirs: Path, model_config) -> RUABenchDataConfig:
         repack, actions = self.robot_transforms(model_config)
         return dataclasses.replace(
             self.create_base_config(assets_dirs, model_config),
@@ -58,12 +58,12 @@ class RBenchFactory(DataConfigFactory):
 
 
 @dataclasses.dataclass(frozen=True)
-class LeRobotRBenchDataConfig(RBenchFactory):
+class LeRobotRUABenchDataConfig(RUABenchFactory):
     def robot_transforms(self, model_config):
         return transforms.panda(model_config.model_type)
 
 
 @dataclasses.dataclass(frozen=True)
-class LeRobotRBenchDualDataConfig(RBenchFactory):
+class LeRobotRUABenchDualDataConfig(RUABenchFactory):
     def robot_transforms(self, model_config):
         return transforms.arx5()

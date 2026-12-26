@@ -138,7 +138,7 @@ def create_torch_dataset(
     if repo_id == "fake":
         return FakeDataset(model_config, num_samples=1024)
 
-    if isinstance(data_config, _config.RBenchDataConfig) and data_config.dataset_root is not None:
+    if isinstance(data_config, _config.RUABenchDataConfig) and data_config.dataset_root is not None:
         root = Path(data_config.dataset_root)
         if data_config.task_ids:
             return torch.utils.data.ConcatDataset(
@@ -320,7 +320,7 @@ def create_torch_data_loader(
             execute in the main process.
         seed: The seed to use for shuffling the data.
     """
-    if isinstance(data_config, _config.RBenchDataConfig) and not skip_norm_stats:
+    if isinstance(data_config, _config.RUABenchDataConfig) and not skip_norm_stats:
         data_config.validate_training_inputs()
     dataset = create_torch_dataset(data_config, action_horizon, model_config)
     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)

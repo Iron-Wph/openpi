@@ -10,8 +10,8 @@ import pytest
 from openpi import transforms
 from openpi.training import config
 from openpi.training import data_loader
-from openpi.training.rbench import stats
-from scripts.rbench import convert
+from openpi.training.ruabench import stats
+from scripts.ruabench import convert
 
 
 def _episode(path, recording, seed):
@@ -56,7 +56,7 @@ def test_training_roundtrip(tmp_path, monkeypatch, recording):
     source = tmp_path / "hdf5"
     root = tmp_path / "converted"
     root.mkdir()
-    recipe = config.get_config(f"pi05_rbench_{recording.robot}")
+    recipe = config.get_config(f"pi05_ruabench_{recording.robot}")
     task = recipe.data.task_ids[0]
     for seed in range(2):
         _episode(source / task / "warehouse" / f"episode_{seed}_seed_{seed}" / "trajectory.hdf5", recording, seed)
